@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>USD Viewer: Ball on Table</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, sans-serif; background: #1e2127; }
+  #ui {
+    position: absolute; top: 12px; left: 12px; z-index: 1;
+    background: rgba(255,255,255,0.92); padding: 10px 14px; border-radius: 8px;
+    font-size: 13px; max-width: 320px; box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+  }
+  #ui h1 { font-size: 15px; margin: 0 0 6px; }
+  #status { margin-top: 6px; color: #444; white-space: pre-line; }
+  #tree { margin-top: 6px; font-family: ui-monospace, monospace; font-size: 12px; white-space: pre; color: #222; }
+  canvas { display: block; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="ui">
+  <h1>USD Viewer</h1>
+  <div>Load a .usda file: <input type="file" id="file" accept=".usda,.usd"></div>
+  <div id="status">Loading ball_on_table.usda...</div>
+  <div id="tree"></div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// ---------- Minimal USDA (text) parser ----------
+// Supports: def <Type> "<name>" (metadata) { ... } nesting, and the
+// attributes used by simple scenes: xformOp:translate/scale/rotateXYZ,
+// xformOpOrder, size, radius, height, axis, primvars:displayColor.
+function parseUSDA(text) {
+  if (!/^#usda\s/.test(text)) throw new Error('Not a text USD (.usda) file.');
+  let i = text.indexOf('\n');
+  const root = { type: 'Root', name: '/', attrs: {}, children: [] };
+  const stack = [root];
+
+  const skipWs = () => {
+    while (i < text.length) {
+      if (/\s/.test(text[i])) i++;
+      else if (text[i] === '#') { while (i < text.length && text[i] !== '\n') i++; }
+      else break;
+    }
+  };
+  const skipBalanced = (open, close) => {
+    let depth = 0;
+    do {
+      const c = text[i++];
+      if (c === '"') { while (i < text.length && text[i] !== '"') i++; i++; }
+      else if (c === open) depth++;
+      else if (c === close) depth--;
+    } while (depth > 0 && i < text.length);
+  };
+
+  // Skip layer metadata ( ... ) at top.
+  skipWs();
+  if (text[i] === '(') skipBalanced('(', ')');
+
+  while (true) {
+    skipWs();
+    if (i >= text.length) break;
+    const rest = text.slice(i);
+    const def = /^(def|over|class)\s+(?:(\w+)\s+)?"([^"]+)"/.exec(rest);
+    if (def) {
+      i += def[0].length;
+      skipWs();
+      if (text[i] === '(') { skipBalanced('(', ')'); skipWs(); }
+      if (text[i] !== '{') throw new Error(`Expected "{" after prim ${def[3]}`);
+      i++;
+      const prim = { type: def[2] || 'Prim', name: def[3], attrs: {}, children: [] };
+      stack[stack.length - 1].children.push(prim);
+      stack.push(prim);
+      continue;
+    }
+    if (text[i] === '}') { i++; stack.pop(); continue; }
+
+    // Attribute line: [uniform] <type> <name> = <value>
+    const attr = /^(?:uniform\s+|custom\s+)*([\w\[\]]+)\s+([\w:]+)\s*=\s*/.exec(rest);
+    if (attr) {
+      i += attr[0].length;
+      const start = i;
+      if (text[i] === '[' ) skipBalanced('[', ']');
+      else if (text[i] === '(') skipBalanced('(', ')');
+      else { while (i < text.length && text[i] !== '\n') i++; }
+      const raw = text.slice(start, i).trim();
+      // Skip optional attribute metadata ( ... )
+      const save = i; skipWs();
+      if (text[i] === '(') skipBalanced('(', ')'); else i = save;
+      stack[stack.length - 1].attrs[attr[2]] = parseValue(raw);
+      continue;
+    }
+    // Unknown line: skip it.
+    while (i < text.length && text[i] !== '\n') i++;
+  }
+  return root;
+}
+
+function parseValue(raw) {
+  if (raw.startsWith('"')) return raw.slice(1, -1);
+  if (raw.startsWith('[') || raw.startsWith('(')) {
+    const nums = raw.match(/-?\d*\.?\d+(?:e[-+]?\d+)?/gi);
+    const strs = raw.match(/"([^"]*)"/g);
+    if (strs) return strs.map(s => s.slice(1, -1));
+    return nums ? nums.map(Number) : [];
+  }
+  const n = Number(raw);
+  return Number.isNaN(n) ? raw : n;
+}
+
+// ---------- USD prims -> Three.js ----------
+function buildObject(prim) {
+  const a = prim.attrs;
+  const color = a['primvars:displayColor']
+    ? new THREE.Color(...a['primvars:displayColor'].slice(0, 3))
+    : new THREE.Color(0.7, 0.7, 0.7);
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.05 });
+
+  let obj;
+  switch (prim.type) {
+    case 'Sphere': {
+      const r = a.radius ?? 1;
+      obj = new THREE.Mesh(new THREE.SphereGeometry(r, 48, 32), mat);
+      break;
+    }
+    case 'Cube': {
+      const s = a.size ?? 2;
+      obj = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), mat);
+      break;
+    }
+    case 'Cylinder':
+    case 'Cone': {
+      const r = a.radius ?? 1, h = a.height ?? 2;
+      const geo = prim.type === 'Cylinder'
+        ? new THREE.CylinderGeometry(r, r, h, 32)
+        : new THREE.ConeGeometry(r, h, 32);
+      obj = new THREE.Mesh(geo, mat);
+      const axis = a.axis ?? 'Z'; // USD default axis is Z; Three.js is Y.
+      if (axis === 'Z') obj.geometry.rotateX(Math.PI / 2);
+      if (axis === 'X') obj.geometry.rotateZ(-Math.PI / 2);
+      break;
+    }
+    default:
+      obj = new THREE.Group(); // Xform, Scope, etc.
+  }
+  obj.name = prim.name;
+  if (obj.isMesh) { obj.castShadow = true; obj.receiveShadow = true; }
+
+  // Compose local transform following xformOpOrder (applied right to left in USD).
+  const order = a.xformOpOrder ?? Object.keys(a).filter(k => k.startsWith('xformOp:'));
+  const m = new THREE.Matrix4();
+  for (const op of order) {
+    const v = a[op];
+    if (!v) continue;
+    const t = new THREE.Matrix4();
+    if (op.startsWith('xformOp:translate')) t.makeTranslation(v[0], v[1], v[2]);
+    else if (op.startsWith('xformOp:scale')) t.makeScale(v[0], v[1], v[2]);
+    else if (op.startsWith('xformOp:rotateXYZ')) {
+      const d = THREE.MathUtils.degToRad;
+      t.makeRotationFromEuler(new THREE.Euler(d(v[0]), d(v[1]), d(v[2]), 'XYZ'));
+    }
+    m.multiply(t);
+  }
+  obj.matrixAutoUpdate = false;
+  obj.matrix.copy(m);
+
+  for (const child of prim.children) obj.add(buildObject(child));
+  return obj;
+}
+
+function treeText(prim, depth = 0) {
+  let s = depth ? `${'  '.repeat(depth - 1)}${prim.type} ${prim.name}\n` : '';
+  for (const c of prim.children) s += treeText(c, depth + 1);
+  return s;
+}
+
+// ---------- Scene setup ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x2b2f36);
+const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.01, 100);
+camera.position.set(1.8, 1.6, 2.2);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.6, 0);
+controls.enableDamping = true;
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 1.2));
+const sun = new THREE.DirectionalLight(0xffffff, 2);
+sun.position.set(2, 4, 2);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -2, right: 2, top: 2, bottom: -2 });
+scene.add(sun);
+
+let current = null;
+const statusEl = document.getElementById('status');
+const treeEl = document.getElementById('tree');
+
+function load(text, label) {
+  try {
+    const root = parseUSDA(text);
+    if (current) scene.remove(current);
+    current = buildObject(root);
+    scene.add(current);
+    statusEl.textContent = `Loaded ${label}`;
+    treeEl.textContent = treeText(root);
+  } catch (e) {
+    statusEl.textContent = `Error: ${e.message}`;
+  }
+}
+
+fetch('ball_on_table.usda')
+  .then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })
+  .then(t => load(t, 'ball_on_table.usda'))
+  .catch(() => {
+    statusEl.textContent = 'Could not fetch ball_on_table.usda automatically\n' +
+      '(browsers block this when opening via file://).\n' +
+      'Use the file picker above, or serve this folder over HTTP.';
+  });
+
+document.getElementById('file').addEventListener('change', async e => {
+  const f = e.target.files[0];
+  if (f) load(await f.text(), f.name);
+});
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+</script>
+</body>
+</html>

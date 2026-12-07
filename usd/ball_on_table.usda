@@ -1,0 +1,87 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    doc = "A simple scene: a red ball resting on a wooden table."
+)
+
+def Xform "World"
+{
+    def Xform "Floor"
+    {
+        double3 xformOp:translate = (0, -0.01, 0)
+        float3 xformOp:scale = (4, 0.02, 4)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+
+        def Cube "Mesh"
+        {
+            double size = 1
+            color3f[] primvars:displayColor = [(0.82, 0.82, 0.85)]
+        }
+    }
+
+    def Xform "Table"
+    {
+        def Xform "Top"
+        {
+            double3 xformOp:translate = (0, 0.75, 0)
+            float3 xformOp:scale = (1.2, 0.05, 0.8)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+
+            def Cube "Mesh"
+            {
+                double size = 1
+                color3f[] primvars:displayColor = [(0.55, 0.35, 0.2)]
+            }
+        }
+
+        def Cylinder "LegFrontLeft"
+        {
+            double3 xformOp:translate = (-0.52, 0.3625, 0.32)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            uniform token axis = "Y"
+            double height = 0.725
+            double radius = 0.04
+            color3f[] primvars:displayColor = [(0.45, 0.28, 0.15)]
+        }
+
+        def Cylinder "LegFrontRight"
+        {
+            double3 xformOp:translate = (0.52, 0.3625, 0.32)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            uniform token axis = "Y"
+            double height = 0.725
+            double radius = 0.04
+            color3f[] primvars:displayColor = [(0.45, 0.28, 0.15)]
+        }
+
+        def Cylinder "LegBackLeft"
+        {
+            double3 xformOp:translate = (-0.52, 0.3625, -0.32)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            uniform token axis = "Y"
+            double height = 0.725
+            double radius = 0.04
+            color3f[] primvars:displayColor = [(0.45, 0.28, 0.15)]
+        }
+
+        def Cylinder "LegBackRight"
+        {
+            double3 xformOp:translate = (0.52, 0.3625, -0.32)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            uniform token axis = "Y"
+            double height = 0.725
+            double radius = 0.04
+            color3f[] primvars:displayColor = [(0.45, 0.28, 0.15)]
+        }
+    }
+
+    def Sphere "Ball"
+    {
+        double3 xformOp:translate = (0.15, 0.875, 0.05)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double radius = 0.1
+        color3f[] primvars:displayColor = [(0.85, 0.1, 0.1)]
+    }
+}
